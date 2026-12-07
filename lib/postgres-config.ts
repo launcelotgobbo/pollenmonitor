@@ -5,6 +5,7 @@ type PostgresEnvironment = {
   [key: string]: string | undefined;
   POSTGRES_URL?: string;
   POSTGRES_URL_NON_POOLING?: string;
+  POSTGRES_SCHEMA?: string;
   POSTGRES_CA_CERT?: string;
   POSTGRES_SSL_NO_VERIFY?: string;
   POSTGRES_POOL_MAX?: string;
@@ -24,9 +25,7 @@ export const CONNECTION_TIMEOUT_MS = 10_000;
 export const IDLE_TIMEOUT_MS = 30_000;
 
 function withoutSslMode(connectionString: string) {
-  return connectionString
-    .replace(/([?&])sslmode=[^&]*&?/i, '$1')
-    .replace(/[?&]$/, '');
+  return connectionString.replace(/([?&])sslmode=[^&]*&?/i, '$1').replace(/[?&]$/, '');
 }
 
 // Only an explicit sslmode=disable turns TLS off (local Docker/CI Postgres);
@@ -35,9 +34,22 @@ function sslDisabled(connectionString: string) {
   return /[?&]sslmode=disable(?:&|$)/i.test(connectionString);
 }
 
+const VALID_SCHEMA_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
 function positiveInteger(value: string | undefined, fallback: number) {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseSchemaSearchPath(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!VALID_SCHEMA_RE.test(trimmed)) {
+    throw new Error(`Invalid POSTGRES_SCHEMA "${trimmed}": must match ${VALID_SCHEMA_RE.source}`);
+  }
+  return trimmed === 'public' ? '-c search_path=public' : `-c search_path=${trimmed},public`;
 }
 
 export function createPostgresPoolConfig(
@@ -50,6 +62,7 @@ export function createPostgresPoolConfig(
   const isSupabase = /supabase\.(co|com)/.test(connectionString);
   const explicitCa = (env.POSTGRES_CA_CERT || '').replace(/\\n/g, '\n');
   const ca = explicitCa || (isSupabase ? SUPABASE_ROOT_2021_CA : undefined);
+  const options = parseSchemaSearchPath(env.POSTGRES_SCHEMA);
 
   if (skipVerify) {
     console.warn('[db] TLS certificate verification disabled via POSTGRES_SSL_NO_VERIFY', {
@@ -77,5 +90,6 @@ export function createPostgresPoolConfig(
     // Idle clients must not pin scripts and test runners open.
     allowExitOnIdle: true,
     ...(statementTimeout > 0 ? { statement_timeout: statementTimeout } : {}),
+    ...(options ? { options } : {}),
   };
 }
