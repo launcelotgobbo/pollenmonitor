@@ -90,3 +90,39 @@ test('Postgres config supports an explicit CA and opt-out', () => {
     { rejectUnauthorized: false },
   );
 });
+
+test('Postgres config sets search_path via options only when POSTGRES_SCHEMA is configured', () => {
+  const defaultConfig = createPostgresPoolConfig({
+    POSTGRES_URL: 'postgres://database.example.com/db',
+  });
+  assert.equal('options' in defaultConfig, false);
+
+  const blankConfig = createPostgresPoolConfig({
+    POSTGRES_URL: 'postgres://database.example.com/db',
+    POSTGRES_SCHEMA: '   ',
+  });
+  assert.equal('options' in blankConfig, false);
+
+  const customConfig = createPostgresPoolConfig({
+    POSTGRES_URL: 'postgres://database.example.com/db',
+    POSTGRES_SCHEMA: ' pollenmonitor ',
+  });
+  assert.equal(customConfig.options, '-c search_path=pollenmonitor,public');
+
+  const publicConfig = createPostgresPoolConfig({
+    POSTGRES_URL: 'postgres://database.example.com/db',
+    POSTGRES_SCHEMA: 'public',
+  });
+  assert.equal(publicConfig.options, '-c search_path=public');
+
+  for (const invalid of ['bad-name', 'foo;drop', '123abc', 'a.b']) {
+    assert.throws(
+      () =>
+        createPostgresPoolConfig({
+          POSTGRES_URL: 'postgres://database.example.com/db',
+          POSTGRES_SCHEMA: invalid,
+        }),
+      /Invalid POSTGRES_SCHEMA/,
+    );
+  }
+});
